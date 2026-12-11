@@ -70,6 +70,7 @@ this repo.
 - **Taught sessions, 2026-11-02:** 15:05, 28 accepted, 30/30 cells, 4 bins short, 649 s, 55 of 100 targets IK-unreachable (23/23 pans at near corner `lr0_hl0_nf0`); 17:52, 10 accepted, ended on "board not back in view after returning from a skipped target", 31 unreachable (28 at the two near-high corners); 18:49 and 19:01, after the fixes: 23 and 25 accepted, 30/30 cells, 0 viewpoints abandoned, 3 at the reach edge each. Camera 33664, `tests/fixtures/session_arm_33664_20261102_150512.json` / `_175213.json`. §20
 - **Camera drops on the arm:** 33276 left the network 4 times in 4 arm sessions, each right after an extreme wrist pose (operator's observation); the two with the stall handling recorded `Disconnected` and `serial not in CameraList`; it recovered once (35.2 s gap, frames back on the 7th restart attempt, readback matched; the arm waited 29.3 s); suspected cause the camera cable pulled at the wrist; 2026-11-07, `intrinsics_33276_20261107_150649` / `_151803` / `_153730` / `_154811`. §11
 - **Cable winding, first use on the arm:** 5 sessions (3 on 33665, 2 on 33275), every one ending at net zero turns on joints 1, 4 and 6 with 0 unwinding moves, 0 capture stalls and no camera drop; peak |turns| 0.469 (J1, 169°) inside the 170° window; 2026-11-07/09, `intrinsics_33665_20261107_175417` / `_20261109_143810` / `_144726`, `intrinsics_33275_20261109_150317` / `_151252`, `session_arm.json` `cable`. §20
+- **Host network:** the wired NIC was renamed `enp6s0` → `enp7s0` (cause unknown) and `discover` found 0 cameras until its profile was moved across; afterwards `169.254.95.60/16` + `192.168.1.11/24` on `enp7s0`, 10 cameras `Initialized`; the profile is now bound by MAC; 2026-12-11. §22
 - **IMU parameters:** not in this repo. No IMU document, config or measurement exists to link.
 
 ---
@@ -990,7 +991,8 @@ visibility only. Method and full tables:
   install` outside a venv is refused. `python3.12-venv` is not installed by
   default.
 - On 2026-10-19 no NetworkManager profile was bound to `enp6s0` (link down).
-  How it was given link-local addressing is not recorded.
+  How it was given link-local addressing is not recorded. The interface has
+  since been renamed `enp7s0`; the profile as read on 2026-12-11 is in §22.
 
 ## 19. The calib.io 12×9 board
 
@@ -1024,8 +1026,8 @@ board for intrinsics. Definition and provenance: `config/charuco_board.yaml`.
 
 **Arm, as stated by the operator** (not yet read back by this repo): Kinova
 Gen3 at 192.168.1.10, Kortex TCP port 10000, firmware 2.8.0-5, 6 DOF, no
-gripper, reached from `enp6s0` at 192.168.1.11/24 alongside the cameras'
-link-local address. `python/arm.py status` prints the arm's own values for
+gripper, reached from `enp6s0` (`enp7s0` since 2026-12-11, §22) at
+192.168.1.11/24 alongside the cameras' link-local address. `python/arm.py status` prints the arm's own values for
 each; until it has been run, none is verified (Open items).
 
 **`arm.py status` readback, 2026-11-02** (read-only, run by Claude):
@@ -1679,6 +1681,69 @@ over the run, its drift, and the RMS about the drift.
   minute was observed, not timed).
 - `HealthMonitor::IndicatorText()` returned an empty string for every
   indicator queried.
+
+---
+
+## 22. The wired interface name changed, and discovery found nothing
+
+**2026-12-11, this laptop.** Commands: RUNBOOK §4. Why no tool is affected
+by the name: ARCHITECTURE §1.
+
+**Reported by Rushav** (measured before Claude's session; not re-observed):
+
+- The wired NIC that carries the cameras and the arm, MAC
+  `7C:CF:0F:86:10:19`, was `enp6s0` and is now `enp7s0`. The cause of the
+  rename is not known.
+- Symptom: `src/01_discover/build/discover` printed `0 device(s) so far`
+  without end, with the cameras powered and cabled. The NIC was `UP` with no
+  IPv4 address. NetworkManager had put a new automatic profile,
+  `Wired connection 2` (DHCP), on `enp7s0`; it sat at `activating`, because
+  the camera switch has no DHCP server.
+- The real profile, `Wired connection 1` (`ipv4.method manual`,
+  `192.168.1.11/24`, with a link-local address alongside), was bound to
+  `interface-name enp6s0`, so it no longer matched any device.
+- Fix: `Wired connection 1` was pointed at `enp7s0` and brought up.
+  `enp7s0` then showed `169.254.95.60/16` and `192.168.1.11/24`, and
+  `discover` settled on 10 cameras, all `Initialized`.
+- `ipv4.link-local` was also set to `enabled` on that profile. The
+  link-local address was already present before that change, so the fix
+  does not depend on it.
+
+**Verified by Claude, 2026-12-11, read-only** (`ip`, `nmcli`, `ping`,
+`discover`; no setting changed):
+
+- `ip -brief link`: `lo`, `enp7s0` (`7c:cf:0f:86:10:19`, `UP`, `LOWER_UP`),
+  `wlp4s0`. No `enp6s0`.
+- `ip -brief addr`: `enp7s0` holds `169.254.95.60/16` and `192.168.1.11/24`.
+- `discover`: `settled on 10 camera(s)`, every row `Initialized`. The
+  neighbour table on `enp7s0` listed ten cameras, `169.254.95.4`–`.13`.
+
+| | `Wired connection 1` | `Wired connection 2` |
+|---|---|---|
+| State | activated on `enp7s0` | not active |
+| `connection.interface-name` | empty | `enp7s0` |
+| `802-3-ethernet.mac-address` | `7C:CF:0F:86:10:19` | empty |
+| `connection.autoconnect` | yes | **no** |
+| `ipv4.method` | manual | auto (DHCP) |
+| `ipv4.addresses` | `192.168.1.11/24`, no gateway | none |
+| `ipv4.link-local` | 3 (enabled) | 0 (default) |
+
+- So both follow-ups are in place: the profile is bound by MAC with no
+  interface name, and the DHCP profile no longer autoconnects. *Inferred,
+  not tested:* that this carries the setup through another rename.
+- There is no profile called `cameras`. RUNBOOK §4 used to offer an
+  `nmcli connection add ... con-name cameras ipv4.method link-local` line,
+  marked unverified; it never described this laptop, and it left out the
+  arm's address.
+- `ping -c 3 192.168.1.10`: 3 sent, 0 received, `Destination Host
+  Unreachable` from `192.168.1.11`; the neighbour entry was `FAILED`. The
+  host side is in place and the arm did not answer ARP. Whether it was
+  powered was not checked, so the arm's path over `enp7s0` is unverified.
+- `enp6s0` appeared in no code path: only in docs and in one error string
+  in `python/arm.py`, which no longer names an interface.
+
+**Not known.** Why the name changed (kernel, firmware or PCI enumeration),
+and so whether it will change again.
 
 ## Open items
 

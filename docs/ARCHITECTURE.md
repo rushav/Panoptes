@@ -77,6 +77,12 @@ There is no top-level CMake project. Each tool builds on its own (RUNBOOK
 
 **Discovery is a network operation.** The cameras are powered over PoE,
 self-assign link-local addresses, and broadcast their presence on UDP 13013.
+The host hears them only if its wired interface has an IPv4 address in
+169.254.0.0/16; with none, discovery reports 0 devices and nothing else
+(FINDINGS §22). No tool names an interface: the C++ tools hand discovery to
+the SDK, and `arm.py` connects to an IP address. The interface's name
+therefore lives only in the host's NetworkManager profile, which is bound to
+the NIC's MAC address so that it survives a rename (RUNBOOK §4).
 `CameraManager::X().WaitForInitialization()` starts the SDK's listener and
 returns as soon as the *first* device is ready, not all of them (FINDINGS §10).
 So `discover()` polls `CameraList` every 250 ms until the count has held for
@@ -1415,9 +1421,11 @@ decoded.
 `python/requirements-arm.txt`, installed with `--no-deps` because the wheel
 pins a protobuf that cannot import on Python 3.12 (FINDINGS §20).
 
-**Network.** The arm shares `enp6s0` with the cameras: a second static
-address, 192.168.1.11/24, next to the cameras' link-local one
-(RUNBOOK §13).
+**Network.** The arm shares the host's wired NIC with the cameras: one
+NetworkManager profile gives it a static address, 192.168.1.11/24, and a
+link-local one for the cameras (RUNBOOK §4, §13). `arm.py` knows only the
+arm's IP; its "cannot reach" error names no interface, because the
+interface's name has changed once already (FINDINGS §22).
 
 ---
 

@@ -38,13 +38,14 @@ expect: `[100%] Built target` for all 9 tools; `getcap` lists all 9 with `cap_ne
 ### 1.3 Network, discover, identify
 Start of every session. Details: §4.
 ```sh
-ip -brief link show enp6s0
-sudo tcpdump -i enp6s0 -n port 13013
+IF=$(ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//{print $1}'); echo "$IF"
+ip -brief link show "$IF"
+sudo tcpdump -i "$IF" -n port 13013
 src/01_discover/build/discover
 src/05_identify/build/identify [fps] [exposure] [threshold] [gain] [--size WxH]
 src/07_objdiag/build/objdiag <serial> [exposure] [threshold] [gain] [fps] [--sweep]
 ```
-expect: `UP ... LOWER_UP`; packets from 169.254.x.x; `settled on 10 camera(s)`, every row `Initialized`; every `identify` tile shows fps > 0.
+expect: the first line prints one interface name (`enp7s0` on 2026-12-11; the name can change, so it is looked up, never typed), and nothing if the wired port has lost its addresses (§4 troubleshooting, "`discover` finds 0 cameras"); `UP ... LOWER_UP`; packets from 169.254.x.x; `settled on 10 camera(s)`, every row `Initialized`; every `identify` tile shows fps > 0.
 
 ### 1.4 Stream, detect, focus
 One camera in grayscale. Details: §5.
@@ -129,7 +130,7 @@ expect: `git status` clean after the commit; no `build/`, `.venv/` or `analysis/
 E-stop pendant in reach, nothing inside the box. After power-up the arm rests on its joint stops: run `status`, and if a `limits` margin is negative, jog that joint to mid-range with the Web App before anything else. Motion only with `--yes`; first move is `move --dz 0.02 --yes`. Teach the eight viewpoints once per easel position, not per camera; again if the easel or arm base moves. Per camera: unmount it from the rig, mount it on the arm and tie its cable down at the bracket with slack through the wrist, unfold the arm, teach (once per easel position), probe, session twice, fit with `--status` by the flag rule (marginal if an fx/fy range is over 1.0 px or cx/cy over 3.0 px); capture at `--gain 0 --intensity 15 --exposure 8133`. All ten are done: the next stage is to remount all ten, re-learn masks once, then extrinsics (not built yet). Procedures in §13. Save a `hub` pose (board-centred, every joint mid-range) with `save-pose hub`: a session whose viewpoints span several arm configurations goes through it, and refuses to start without it. The continuous joints' cable turns are counted from the hub's angles and kept within ±`cable_window_deg` (`config/arm.yaml`); start with the cable unwrapped at the hub. Never start an `--orbit` session from Home: `save-pose` a board-centred pose and start from it. Camera on the arm, board on an easel ~1.0 m from the camera, leaned back 10–12°, P0 near x 0.43 m. The probe needs `capture --auto-dry --status-file`, the session `capture --auto --status-file`; board centred and fully visible for both. Details: §13.
 ```sh
 .venv/bin/pip install --no-deps -r python/requirements-arm.txt
-ip -brief addr show enp6s0
+ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//'
 .venv/bin/python python/arm.py status [--ip IP] [--port PORT] [--username U] [--password P]
 .venv/bin/python python/arm.py move [--dx M] [--dy M] [--dz M] [--dtx DEG] [--dty DEG] [--dtz DEG] [--yes]
 .venv/bin/python python/arm.py goto X Y Z TX TY TZ [--yes]
@@ -142,7 +143,7 @@ ip -brief addr show enp6s0
 .venv/bin/python python/arm_capture.py teach --status-file PATH [--force] [--ip IP] [--port PORT] [--username U] [--password P]
 .venv/bin/python python/arm_capture.py session --status-file PATH [--yes] [--poses | --orbit] [--from-pose NAME] [--speed-constraint DEG_S] [--ip IP] [--port PORT] [--username U] [--password P]
 ```
-expect: `enp6s0` lists `192.168.1.11/24` and a `169.254.x.x` address; `status` prints a `limits` line per actuator (`limit [low, high], margin M deg` or `continuous`) and ends `session closed`; `move`/`goto`/`joints`/`goto-pose` without `--yes` end `dry run: nothing sent`; `joints`/`goto-pose` print a `cable` line (each continuous joint's value to send, `short way` or `long way round: unwinding`, and its turns before and after) and, past 180° on one, a `waypoints` line; with `--yes`, `result     END` and an `error` line; `save-pose` ends `saved      NAME in config/arm_poses.yaml`; `probe --yes` prints six probe lines, the mapping, and `wrote config/arm_camera.yaml`; `teach` ends with `far/near` and `families` lines; `session` prints the `taught` line, all 27 viewpoints, `checks` and `families` (and `hub` if one is needed) and a `cable` line before anything moves (`--orbit`: `board` and `cap`); `session --yes` prints `NAME: viewpoint abandoned (...)` or `NAME: viewpoint at reach edge (...)` when it gives up a viewpoint and moves on, ends every pose line with `turns J1 … J4 … J6 …`, and ends with a `summary` block (its `cable` line gives the net turns, 0 for each joint after a return to P0) and writes `session_arm.json` into the capture's session folder.
+expect: the `ip` line prints one wired interface with a `169.254.x.x` address and `192.168.1.11/24` (no output: §4 troubleshooting); `status` prints a `limits` line per actuator (`limit [low, high], margin M deg` or `continuous`) and ends `session closed`; `move`/`goto`/`joints`/`goto-pose` without `--yes` end `dry run: nothing sent`; `joints`/`goto-pose` print a `cable` line (each continuous joint's value to send, `short way` or `long way round: unwinding`, and its turns before and after) and, past 180° on one, a `waypoints` line; with `--yes`, `result     END` and an `error` line; `save-pose` ends `saved      NAME in config/arm_poses.yaml`; `probe --yes` prints six probe lines, the mapping, and `wrote config/arm_camera.yaml`; `teach` ends with `far/near` and `families` lines; `session` prints the `taught` line, all 27 viewpoints, `checks` and `families` (and `hub` if one is needed) and a `cable` line before anything moves (`--orbit`: `board` and `cap`); `session --yes` prints `NAME: viewpoint abandoned (...)` or `NAME: viewpoint at reach edge (...)` when it gives up a viewpoint and moves on, ends every pose line with `turns J1 … J4 … J6 …`, and ends with a `summary` block (its `cable` line gives the net turns, 0 for each joint after a return to P0) and writes `session_arm.json` into the capture's session folder.
 
 ### 1.12 Frame sync
 All ten cameras, masks learned at `config/mask.yaml`'s settings, from the repo root. Startup takes about a minute. Details: §14.
@@ -263,18 +264,44 @@ The command block is §1.2; it appears only there.
 ## 4. Network, discovery and object mode
 
 ```sh
-ip -brief link show enp6s0
-sudo tcpdump -i enp6s0 -n port 13013
+IF=$(ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//{print $1}'); echo "$IF"
+ip -brief link show "$IF"
+sudo tcpdump -i "$IF" -n port 13013
 src/01_discover/build/discover
 src/05_identify/build/identify [fps] [exposure] [threshold] [gain] [--size WxH]
 src/07_objdiag/build/objdiag <serial> [exposure] [threshold] [gain] [fps] [--sweep]
 ```
 
-1. **Link.** The cameras are on PoE from a switch on host NIC **`enp6s0`**,
-   dedicated and link-local only (internet comes over Wi-Fi). Want `UP ...
-   LOWER_UP`. If it isn't configured, one way with NetworkManager is
-   `nmcli connection add type ethernet ifname enp6s0 con-name cameras ipv4.method link-local ipv6.method disabled`
-   (*unverified*: how this host was set up is not recorded).
+1. **Link.** The cameras are on PoE from a switch on the host's one wired
+   NIC, which also carries the arm (§13); internet comes over Wi-Fi.
+   - **The interface name is not fixed.** It is `enp7s0` on 2026-12-11
+     (MAC `7C:CF:0F:86:10:19`) and has changed before (FINDINGS §22). Never
+     type it from memory: the first line of the block finds the wired
+     interface holding both a `169.254.x.x` address (cameras) and
+     `192.168.1.11/24` (arm) and puts its name in `$IF`.
+   - Want one name printed, then `UP ... LOWER_UP`. Nothing printed means the
+     port has lost its addresses: see troubleshooting, "`discover` finds 0
+     cameras".
+   - **The NetworkManager profile** is `Wired connection 1`. Read it with
+     `nmcli -f connection.interface-name,802-3-ethernet.mac-address,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.link-local connection show "Wired connection 1"`.
+     Want: `interface-name` empty (`--`), `mac-address` the NIC's MAC,
+     `autoconnect` `yes`, `ipv4.method` `manual`, `ipv4.addresses`
+     `192.168.1.11/24`, `ipv4.link-local` `3 (enabled)`. It is bound to the
+     MAC, not to an interface name, so it follows the port through a rename.
+   - **On a fresh machine,** create it (*unverified*: this command has not
+     been run; it is written from the profile's readback). `<MAC>` is the
+     wired port's address from `ip -brief link`:
+     ```sh
+     nmcli connection add type ethernet con-name "Wired connection 1" ifname '*' \
+       802-3-ethernet.mac-address <MAC> connection.autoconnect yes \
+       ipv4.method manual ipv4.addresses 192.168.1.11/24 ipv4.link-local enabled
+     nmcli connection up "Wired connection 1"
+     ```
+     No gateway and no DNS: the default route stays on Wi-Fi. If
+     NetworkManager has already made its own DHCP profile for the port
+     (`Wired connection 2` on this laptop), turn its autoconnect off, as in
+     troubleshooting below; the camera switch has no DHCP server, so that
+     profile can never finish activating.
 2. **Broadcasts.** Cameras self-assign 169.254.x.x and broadcast on UDP
    13013. Want packets from 169.254.x.x. Ctrl-C to stop.
 3. **`discover`** takes no arguments. It prints the device count as it grows,
@@ -317,6 +344,26 @@ src/07_objdiag/build/objdiag <serial> [exposure] [threshold] [gain] [fps] [--swe
 
 **Troubleshooting**
 
+- **`discover` finds 0 cameras with the cameras powered** (`discovery: 0
+  device(s) so far`, repeating), or the first line of the block prints no
+  interface. The wired port has no IPv4 address, usually because
+  NetworkManager is running the wrong profile on it.
+  1. `ip -brief link`: find the wired interface (`en...`) and its MAC. Want
+     `UP ... LOWER_UP`. The name may not be the one you remember.
+  2. `ip -brief addr`: that interface should list a `169.254.x.x` address
+     and `192.168.1.11/24`. `UP` with no IPv4 address is this fault.
+  3. `nmcli -f NAME,TYPE,DEVICE,STATE connection show --active`: the
+     interface should carry `Wired connection 1`, `activated`. A different
+     profile on it, stuck at `activating`, is a DHCP profile waiting for a
+     server the camera switch doesn't have.
+  4. Fix, with `<IF>` and `<MAC>` from step 1 and `<other>` the wrong profile
+     from step 3 (skip that line if there is none):
+     ```sh
+     nmcli connection modify "Wired connection 1" connection.interface-name "" 802-3-ethernet.mac-address <MAC>
+     nmcli connection modify "<other>" connection.autoconnect no
+     nmcli connection up "Wired connection 1" ifname <IF>
+     ```
+  5. Repeat step 2, then `discover`: `settled on 10 camera(s)`.
 - **`NO-CARRIER`.** Nothing plugged in, or the cameras are unpowered.
 - **Link up, silence on 13013.** The cameras aren't broadcasting.
   Power-cycle the PoE switch.
@@ -859,7 +906,7 @@ change rather than assuming it.
 
 ```sh
 .venv/bin/pip install --no-deps -r python/requirements-arm.txt
-ip -brief addr show enp6s0
+ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//'
 .venv/bin/python python/arm.py status [--ip IP] [--port PORT] [--username U] [--password P]
 .venv/bin/python python/arm.py move [--dx M] [--dy M] [--dz M] [--dtx DEG] [--dty DEG] [--dtz DEG] [--yes]
 .venv/bin/python python/arm.py goto X Y Z TX TY TZ [--yes]
@@ -959,10 +1006,11 @@ or anyone is at risk, use the E-stop.
 
 **Procedure**
 
-1. **Network: already done.** `enp6s0` carries both the cameras and the arm:
-   a second static address, `192.168.1.11/24`, alongside the link-local
-   address the cameras use, which stays. Check with the second line: both
-   addresses listed.
+1. **Network: already done.** The wired NIC carries both the cameras and
+   the arm: a static address, `192.168.1.11/24`, alongside the link-local
+   address the cameras use, both from the one profile in §4 step 1. Check
+   with the second line: it prints the interface with both addresses. The
+   line doesn't name the interface, because the name can change (§4).
 2. **Install the Kortex API, once per venv** (and again after the venv is
    rebuilt, §2). `--no-deps` is required: the wheel pins `protobuf==3.5.1`,
    which cannot import on Python 3.12, and the file pins 3.20.3 instead
@@ -1553,8 +1601,12 @@ Every camera has been off its rig position, so every mask is wrong
   returned to P0. Read capture's `no frames` / `restarting` lines, then see
   §9 troubleshooting.
 - **`arm: cannot reach 192.168.1.10:10000 (timed out)`.** `192.168.1.11/24`
-  is missing from `enp6s0`, or the arm is off or still booting. Check
-  `ip -brief addr show enp6s0`, then `ping -c 3 192.168.1.10`.
+  is missing from the wired interface, or the arm is off or still booting.
+  Check `ip -brief -4 addr` (the wired interface should list
+  `192.168.1.11/24`; if not, §4 troubleshooting, "`discover` finds 0
+  cameras"), then `ping -c 3 192.168.1.10`. `Destination Host Unreachable`
+  from `192.168.1.11` means the address is there and the arm isn't
+  answering.
 - **`arm: session refused`.** Check the credentials first. If they are
   right, close other clients (e.g. the Kinova Web App) and retry.
 - **`REFUSED, nothing sent` / `current pose: ... outside`.** The arm is
