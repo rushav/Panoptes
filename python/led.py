@@ -30,7 +30,9 @@ def open_board(port):
         sys.exit("pyserial missing: .venv/bin/pip install -r python/requirements-latency.txt")
     ser = serial.Serial()
     ser.port, ser.baudrate, ser.timeout = port, 115200, REPLY_TIMEOUT_S
-    ser.dtr, ser.rts = True, False  # opening the port must not reset the board
+    # DTR raised: on Linux the XIAO ESP32S3's native USB port only replies once the
+    # host has raised DTR (with it low, every command timed out). RTS stays low.
+    ser.dtr, ser.rts = True, False
     ser.open()
     if command(ser, b"L")[0] != "L":
         sys.exit(f"{port}: the LED firmware did not answer")
@@ -133,6 +135,7 @@ def cmd_run(args):
 
     rtts, timeouts, bad = [], 0, 0
     ended = "done"
+    completed = False
     next_t = time.monotonic() + 1.0
     with open(os.path.join(folder, "flashes.jsonl"), "w") as log:
         try:
@@ -151,11 +154,16 @@ def cmd_run(args):
                 if (i + 1) % 50 == 0:
                     log.flush()
                     print(f"  {i + 1}/{args.trials}")
+            completed = True
         except KeyboardInterrupt:
             ended = "interrupted"
             print("\ninterrupted")
         finally:
             try:
+                # 'L' turns the LED off at once. After the last flash of a full run,
+                # let that flash finish first; on an interrupt, turn it off immediately.
+                if completed:
+                    time.sleep(FLASH_S + 0.05)
                 command(ser, b"L")
             except Exception:
                 pass
