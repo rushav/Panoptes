@@ -78,8 +78,12 @@ def _binom_cdf(k, n, p):
                                  + i * lp + (n - i) * lq) for i in range(k + 1)))
 
 
+BOUND = "one-sided 97.5% (the upper limit of the two-sided 95% Clopper-Pearson interval)"
+
+
 def upper95(k, n):
-    """Two-sided 95% Clopper-Pearson upper bound on a share, k of n."""
+    """Upper limit of the two-sided 95% Clopper-Pearson interval on a share, k of n:
+    a one-sided 97.5% upper bound. (The name is kept for the JSON keys.)"""
     if n == 0:
         return 1.0
     if k >= n:
@@ -156,9 +160,13 @@ def analyze(sync_dir, led_dir, radius=20.0, window_ms=400.0):
     trials, cam_stats = [], {s: {"seen": 0, "not_seen": 0, "lit_before": 0, "run_lengths": []}
                              for s in serials}
     # Baseline: frames with a blob outside every flash window (stray reflections).
+    # Inside a window (and the 50 ms before its send) the LED's own blob is expected,
+    # so there only a blob away from the LED position counts; with --radius 0 or no
+    # LED position, the two cannot be told apart and the inside count stays 0.
     stray = {s: 0 for s in serials}
+    stray_in = {s: 0 for s in serials}
     for s in serials:
-        rows, k = cams[s], 0
+        rows, k, p = cams[s], 0, pos.get(s)
         for i, r in enumerate(rows):
             if not r[2]:
                 continue
@@ -167,6 +175,9 @@ def analyze(sync_dir, led_dir, radius=20.0, window_ms=400.0):
             in_win = k < len(inside) and inside[k]["t_send_ns"] - 50_000_000 <= r[1]
             if not in_win:
                 stray[s] += 1
+            elif radius > 0 and p is not None and any(
+                    (b[0] - p[0]) ** 2 + (b[1] - p[1]) ** 2 > radius * radius for b in r[2]):
+                stray_in[s] += 1
 
     idx = {s: 0 for s in serials}
     for fl in inside:
@@ -193,7 +204,7 @@ def analyze(sync_dir, led_dir, radius=20.0, window_ms=400.0):
                 run += 1
             cam_stats[s]["seen"] += 1
             cam_stats[s]["run_lengths"].append(run)
-            per[s] = (rows[j][0], rows[j][1])
+            per[s] = (rows[j][0], rows[j][1], run)
         trials.append({"i": fl["i"], "t_send_ns": t0, "t_reply_ns": t1, "first": per})
 
     # A constant per-camera frame ID offset is a labelling question, not timing:
@@ -230,6 +241,34 @@ def analyze(sync_dir, led_dir, radius=20.0, window_ms=400.0):
         t["disagree"] = any_d
         disagree_trials += any_d
 
+    # Off edge: the last lit frame of each trial, compared across cameras the same
+    # way. A second, independent edge per trial; the LED goes dark on its own timer.
+    off_trials, off_cam = 0, {s: {"offsets": {}, "disagree": 0} for s in serials}
+    for t in full:
+        adj = {s: t["first"][s][0] + t["first"][s][2] - 1 - const_off[s] for s in serials}
+        m = majority(list(adj.values()))
+        any_d = False
+        for s in serials:
+            d = adj[s] - m
+            off_cam[s]["offsets"][d] = off_cam[s]["offsets"].get(d, 0) + 1
+            if d != 0:
+                off_cam[s]["disagree"] += 1
+                any_d = True
+        t["off_disagree"] = any_d
+        off_trials += any_d
+
+    # Host receive gaps: a group that reached the host late. One between a flash's
+    # send and its first lit group inflates that trial's Q2 latency.
+    gaps = []
+    for a, b in zip(hosts, hosts[1:]):
+        if b - a > 1.5 * period * 1e9:
+            hit = []
+            for t in trials:
+                end = min(v[1] for v in t["first"].values()) if t["first"] else t["t_send_ns"] + window_ns
+                if t["t_send_ns"] < b and end > a:
+                    hit.append(t["i"])
+            gaps.append({"t_s": (a - rec_lo) / 1e9, "gap_ms": (b - a) / 1e6, "flashes": hit})
+
     # Q2: earliest group in which any camera showed the flash.
     lat = {"lo": [], "mid": [], "hi": []}
     rtts = [(t["t_reply_ns"] - t["t_send_ns"]) / 1e6 for t in full]
@@ -249,8 +288,12 @@ def analyze(sync_dir, led_dir, radius=20.0, window_ms=400.0):
         "flashes": {"acknowledged": len(flashes), "inside_recording": len(inside), "seen_by_all": n},
         "round_trip_ms": summary(rtts),
         "led_position_px": {str(s): pos.get(s) for s in serials},
+        "recording": {"groups": len(hosts), "host_gap_threshold_ms": 1.5 * period * 1e3, "host_gaps": gaps},
         "stray_frames_outside_flashes": {str(s): stray[s] for s in serials},
+        "stray_frames_inside_flashes": {str(s): stray_in[s] for s in serials},
+        "stray_frames_total": {str(s): stray[s] + stray_in[s] for s in serials},
         "q1": {
+            "bound": BOUND,
             "trials": n,
             "trials_raw_frame_ids_differ": raw_disagree,
             "constant_frame_id_offset": {str(s): const_off[s] for s in serials},
@@ -266,9 +309,20 @@ def analyze(sync_dir, led_dir, radius=20.0, window_ms=400.0):
                 "skew_upper95_ms": upper95(per_cam[s]["disagree"], n) * period * 1e3 if n else None,
                 "lit_run_frames": summary(cam_stats[s]["run_lengths"]),
             } for s in serials},
+            "off_edge": {
+                "trials": n,
+                "trials_disagree": off_trials,
+                "share_disagree": off_trials / n if n else None,
+                "share_upper95": upper95(off_trials, n) if n else None,
+                "spread_upper95_ms": upper95(off_trials, n) * period * 1e3 if n else None,
+                "per_camera": {str(s): {
+                    "offset_counts": {str(k): v for k, v in sorted(off_cam[s]["offsets"].items())},
+                    "disagree": off_cam[s]["disagree"],
+                } for s in serials},
+            },
         },
         "q2_ms": {"led_on_midpoint": summary(lat["mid"]), "led_on_reply_bound": summary(lat["lo"]), "led_on_send_bound": summary(lat["hi"])},
-        "trials": [{"i": t["i"], "latency_mid_ms": t["latency_mid_ms"], "disagree": t["disagree"], "first_frame_id": {str(s): v[0] for s, v in t["first"].items()}} for t in full],
+        "trials": [{"i": t["i"], "latency_mid_ms": t["latency_mid_ms"], "disagree": t["disagree"], "off_disagree": t["off_disagree"], "first_frame_id": {str(s): v[0] for s, v in t["first"].items()}, "last_frame_id": {str(s): v[0] + v[2] - 1 for s, v in t["first"].items()}} for t in full],
     }
     return out
 
@@ -287,12 +341,17 @@ def print_report(r):
     print(f"  trials whose raw first-lit frame IDs differ: {q['trials_raw_frame_ids_differ']}")
     offs = {s: v for s, v in q["constant_frame_id_offset"].items() if v}
     print(f"  constant frame ID offsets: {offs if offs else 'none (frame ID N is one pulse on all cameras)'}")
+    o = q["off_edge"]
     if q["trials"]:
-        print(f"  trials with a timing disagreement (after constant offsets): {q['trials_disagree']} "
-              f"({q['share_disagree']:.2%}; 95% upper {q['share_upper95']:.2%} "
+        print(f"  on edge, first lit frame: trials with a timing disagreement (after constant offsets): "
+              f"{q['trials_disagree']} ({q['share_disagree']:.2%}; upper bound {q['share_upper95']:.2%} "
               f"-> spread across cameras < {q['spread_upper95_ms']:.3f} ms)")
+        print(f"  off edge, last lit frame: trials with a timing disagreement: "
+              f"{o['trials_disagree']} ({o['share_disagree']:.2%}; upper bound {o['share_upper95']:.2%} "
+              f"-> spread across cameras < {o['spread_upper95_ms']:.3f} ms)")
+        print(f"  upper bounds are {q['bound']}")
     print(f"  {'serial':>7} {'seen':>5} {'miss':>5} {'early':>5} {'-1':>4} {'0':>5} {'+1':>4} {'other':>5} "
-          f"{'skew<95% ms':>11} {'lit frames':>10} {'stray':>6} {'LED x, y':>14}")
+          f"{'skew< ms':>9} {'off dis':>7} {'lit frames':>10} {'stray out':>9} {'stray in':>8} {'LED x, y':>14}")
     for s, c in q["per_camera"].items():
         oc = c["offset_counts"]
         other = sum(v for k, v in oc.items() if k not in ("-1", "0", "1"))
@@ -302,8 +361,17 @@ def print_report(r):
         ps = f"{p[0]:.0f}, {p[1]:.0f}" if p else "-"
         sk = f"{c['skew_upper95_ms']:.3f}" if c["skew_upper95_ms"] is not None else "-"
         print(f"  {s:>7} {c['seen']:>5} {c['not_seen']:>5} {c['lit_before_send']:>5} {oc.get('-1', 0):>4} "
-              f"{oc.get('0', 0):>5} {oc.get('1', 0):>4} {other:>5} {sk:>11} {rl:>10} "
-              f"{r['stray_frames_outside_flashes'][s]:>6} {ps:>14}")
+              f"{oc.get('0', 0):>5} {oc.get('1', 0):>4} {other:>5} {sk:>9} "
+              f"{o['per_camera'][s]['disagree']:>7} {rl:>10} "
+              f"{r['stray_frames_outside_flashes'][s]:>9} {r['stray_frames_inside_flashes'][s]:>8} {ps:>14}")
+    print("  stray out: frames with any blob outside every flash window; "
+          "stray in: frames with a blob away from the LED inside one")
+    rec = r["recording"]
+    print(f"\nhost receive gaps over {rec['host_gap_threshold_ms']:.1f} ms (1.5 frame periods): "
+          f"{len(rec['host_gaps'])} in {rec['groups']} groups")
+    for g in rec["host_gaps"]:
+        landed = ", ".join(str(i) for i in g["flashes"]) if g["flashes"] else "none"
+        print(f"  t = {g['t_s']:.1f} s  gap {g['gap_ms']:.2f} ms  flashes that landed on it: {landed}")
     print("\nQ2 latency, LED on -> group received (ms):")
     for k, label in (("led_on_midpoint", "LED-on = round-trip midpoint"),
                      ("led_on_reply_bound", "LED-on = reply (lower bound)"),
@@ -366,10 +434,14 @@ def cmd_analyze(args):
 # self-test
 
 def synth(folder, n_trials=400, delay_ms=12.0, skew_ms=None, id_offset=None, stray_cam=None,
-          seed=7, rtt_ms=1.4):
+          seed=7, rtt_ms=1.4, on_ms=199.5, stall_flash=None, stall_ms=60.0):
     """Write a synthetic sync session and LED session with known answers.
     Camera c exposes at t0 + k*T + skew_ms[c]; frame k reaches the host at
-    exposure + delay + 0..1 ms. The LED is on from t_on for 200 ms."""
+    exposure + delay + 0..1 ms. The LED is on from t_on for on_ms: 199.5 by
+    default, the middle of what the firmware's millis() timer gives (199-200),
+    just under six frame periods. stray_cam gets a second blob every 97th
+    frame, flash or no flash. stall_flash delays the host arrival of that
+    flash's first lit group by stall_ms."""
     rng = random.Random(seed)
     serials = [33275, 33276, 33277, 33659, 33660, 33661, 33662, 33663, 33664, 33665]
     skew_ms, id_offset = skew_ms or {}, id_offset or {}
@@ -386,15 +458,22 @@ def synth(folder, n_trials=400, delay_ms=12.0, skew_ms=None, id_offset=None, str
     led_dir = os.path.join(folder, "led_synth")
     os.makedirs(sync_dir); os.makedirs(led_dir)
     fi = 0
+    on_ns = on_ms * 1e6
+    stall_k = math.ceil((flashes[stall_flash][3] - t0) / T) if stall_flash is not None else None
+    last_host = 0
     with open(os.path.join(sync_dir, "groups.jsonl"), "w") as f:
         for k in range(n_frames):
             host = int(t0 + k * T + delay_ms * 1e6 + rng.uniform(0, 1e6))
+            if k == stall_k:
+                host += int(stall_ms * 1e6)
+            host = max(host, last_host + 50_000)   # groups held up behind a stall arrive in a burst
+            last_host = host
             cams = []
             for s in serials:
                 exp = t0 + k * T + skew_ms.get(s, 0) * 1e6
-                while fi < len(flashes) and flashes[fi][3] + 0.2e9 < exp:
+                while fi < len(flashes) and flashes[fi][3] + on_ns < exp:
                     fi += 1
-                on = any(fl[3] <= exp < fl[3] + 0.2e9 for fl in flashes[max(0, fi - 1):fi + 1])
+                on = any(fl[3] <= exp < fl[3] + on_ns for fl in flashes[max(0, fi - 1):fi + 1])
                 blobs = [[600.0 + s % 7, 500.0 + s % 5, 12.0, 0.9]] if on else []
                 if s == stray_cam and k % 97 == 0:
                     blobs.append([100.0, 100.0, 5.0, 0.5])
@@ -421,15 +500,23 @@ def self_test():
         check("every flash seen by all ten", r["flashes"]["seen_by_all"] == 400, f"({r['flashes']['seen_by_all']})")
         check("zero disagreements", q["trials_disagree"] == 0 and q["trials_raw_frame_ids_differ"] == 0)
         check("no constant offsets", not any(q["constant_frame_id_offset"].values()))
-        check("bound 95% upper ~0.92% at k=0, n=400", abs(q["share_upper95"] - 0.00918) < 0.0005,
+        check("one-sided 97.5% upper bound ~0.92% at k=0, n=400", abs(q["share_upper95"] - 0.00918) < 0.0005,
               f"({q['share_upper95']:.4%})")
         check("min latency ~ pipeline delay (12-13 ms)", 11.5 <= lat["min"] <= 13.5, f"({lat['min']:.3f})")
         check("median latency ~ delay + T/2 (~29 ms)", 26.5 <= lat["median"] <= 31.5, f"({lat['median']:.3f})")
         check("spread ~ one frame", 31 <= lat["max"] - lat["min"] <= 35, f"({lat['max'] - lat['min']:.3f})")
         check("stray blob not counted as the LED", q["per_camera"]["33661"]["seen"] == 400
               and r["stray_frames_outside_flashes"]["33661"] > 0)
+        s_out, s_in = r["stray_frames_outside_flashes"]["33661"], r["stray_frames_inside_flashes"]["33661"]
+        check("stray frames inside flash windows counted too", s_in > 0, f"({s_out} outside, {s_in} inside)")
+        check("outside + inside = every 97th frame", s_out + s_in == math.ceil(r["recording"]["groups"] / 97)
+              and r["stray_frames_total"]["33661"] == s_out + s_in, f"({s_out + s_in})")
+        check("no stray on the other nine", sum(r["stray_frames_total"].values()) == s_out + s_in)
         runs = q["per_camera"]["33664"]["lit_run_frames"]
-        check("lit run is 6-7 frames for 200 ms", runs["min"] >= 6 and runs["max"] <= 7, f"({runs['min']}-{runs['max']})")
+        check("lit run is 5-6 frames for 199.5 ms", runs["min"] == 5 and runs["max"] == 6, f"({runs['min']}-{runs['max']})")
+        check("off edge: zero disagreements, same bound", q["off_edge"]["trials_disagree"] == 0
+              and q["off_edge"]["share_upper95"] == q["share_upper95"])
+        check("no host receive gaps", r["recording"]["host_gaps"] == [])
 
         print("skewed rig: 33276 exposes 3 ms late; 33663 carries frame IDs one ahead")
         os.makedirs(os.path.join(d, "b"))
@@ -447,9 +534,31 @@ def self_test():
               and q["per_camera"]["33276"]["offset_counts"].get("-1", 0) == q["per_camera"]["33276"]["disagree"])
         others = sum(c["disagree"] for s, c in q["per_camera"].items() if s != "33276")
         check("no other camera disagrees", others == 0, f"({others})")
+        # The off edge is a second draw of the same 3 ms: again ~9%, again one frame early.
+        oc = q["off_edge"]["per_camera"]
+        share = oc["33276"]["disagree"] / q["trials"]
+        check("off edge: 33276 disagrees in ~9% of trials", 0.05 <= share <= 0.14, f"({share:.2%})")
+        check("off edge: 33276 is only ever one frame early (-1)",
+              oc["33276"]["offset_counts"].get("1", 0) == 0
+              and oc["33276"]["offset_counts"].get("-1", 0) == oc["33276"]["disagree"])
+        check("off edge: no other camera disagrees, trial count matches",
+              sum(c["disagree"] for s, c in oc.items() if s != "33276") == 0
+              and q["off_edge"]["trials_disagree"] == oc["33276"]["disagree"])
         p = os.path.join(d, "fig.png")
         made = plot(r, p)
         check("figure written (or matplotlib absent)", made is None or os.path.getsize(p) > 1000)
+
+        print("stalled rig: the first lit group of flash 100 reaches the host 60 ms late")
+        os.makedirs(os.path.join(d, "c"))
+        r = analyze(*synth(os.path.join(d, "c"), stall_flash=100, seed=3))
+        g = r["recording"]["host_gaps"]
+        check("one host receive gap, ~93 ms", len(g) == 1 and 90 <= g[0]["gap_ms"] <= 96,
+              f"({[round(x['gap_ms'], 1) for x in g]})")
+        check("flash 100 reported as landing on it", len(g) == 1 and g[0]["flashes"] == [100])
+        late = [t["latency_mid_ms"] for t in r["trials"] if t["i"] == 100]
+        check("that trial's latency is inflated past delay + T", len(late) == 1 and late[0] > 60, f"({late[0]:.1f})")
+        check("frame IDs unaffected: zero disagreements on either edge",
+              r["q1"]["trials_disagree"] == 0 and r["q1"]["off_edge"]["trials_disagree"] == 0)
     print(f"self-test: {sum(checks)}/{len(checks)} passed")
     return 0 if all(checks) else 1
 
