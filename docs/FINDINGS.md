@@ -70,7 +70,7 @@ this repo.
 - **Taught sessions, 2026-11-02:** 15:05, 28 accepted, 30/30 cells, 4 bins short, 649 s, 55 of 100 targets IK-unreachable (23/23 pans at near corner `lr0_hl0_nf0`); 17:52, 10 accepted, ended on "board not back in view after returning from a skipped target", 31 unreachable (28 at the two near-high corners); 18:49 and 19:01, after the fixes: 23 and 25 accepted, 30/30 cells, 0 viewpoints abandoned, 3 at the reach edge each. Camera 33664, `tests/fixtures/session_arm_33664_20261102_150512.json` / `_175213.json`. §20
 - **Camera drops on the arm:** 33276 left the network 4 times in 4 arm sessions, each right after an extreme wrist pose (operator's observation); the two with the stall handling recorded `Disconnected` and `serial not in CameraList`; it recovered once (35.2 s gap, frames back on the 7th restart attempt, readback matched; the arm waited 29.3 s); suspected cause the camera cable pulled at the wrist; 2026-11-07, `intrinsics_33276_20261107_150649` / `_151803` / `_153730` / `_154811`. §11
 - **Cable winding, first use on the arm:** 5 sessions (3 on 33665, 2 on 33275), every one ending at net zero turns on joints 1, 4 and 6 with 0 unwinding moves, 0 capture stalls and no camera drop; peak |turns| 0.469 (J1, 169°) inside the 170° window; 2026-11-07/09, `intrinsics_33665_20261107_175417` / `_20261109_143810` / `_144726`, `intrinsics_33275_20261109_150317` / `_151252`, `session_arm.json` `cable`. §20
-- **LED flash, same frame and latency (10 cameras, `mask.yaml` settings, 30 fps, complete delivery; measured by Cidney):** two runs of 600 flashes, 599 analysed each (the last flash of each run was cut short by `led.py`, since fixed, fix not verified on hardware); in both runs 0 trials with differing first-lit frame IDs, no constant frame ID offsets, 0 off-edge disagreements, spread across cameras < 0.205 ms (one-sided 97.5%, per run, not pooled); lit frames 5–6; LED on → group on host, round-trip midpoint: min 4.307 / 4.380, median 20.291 / 20.461, max 38.126 / 38.102 ms, i.e. about 4.1–4.8 ms after exposure; 2026-12-11, `sync_ledsync_20261211_143641` + `led_ledsync_20261211_143645`, `sync_ledsync_2_20261211_150434` + `led_ledsync_2_20261211_150437`, `python/latency.py`. §23
+- **LED flash, same frame and latency (10 cameras, `mask.yaml` settings, 30 fps, complete delivery; measured by Cidney):** two runs of 600 flashes, 599 analysed each (the last flash of each run was cut short by `led.py`, since fixed and verified on hardware, 5 of 5 flashes seen); in both runs 0 trials with differing first-lit frame IDs, no constant frame ID offsets, 0 off-edge disagreements, spread across cameras < 0.205 ms (one-sided 97.5%, per run, not pooled); lit frames 5–6; LED on → group on host, round-trip midpoint: min 4.307 / 4.380, median 20.291 / 20.461, max 38.126 / 38.102 ms, i.e. about 4.1–4.8 ms after exposure; 2026-12-11, `sync_ledsync_20261211_143641` + `led_ledsync_20261211_143645`, `sync_ledsync_2_20261211_150434` + `led_ledsync_2_20261211_150437`, `python/latency.py`. §23
 - **Host network:** the wired NIC was renamed `enp6s0` → `enp7s0` (cause unknown) and `discover` found 0 cameras until its profile was moved across; afterwards `169.254.95.60/16` + `192.168.1.11/24` on `enp7s0`, 10 cameras `Initialized`; the profile is now bound by MAC; 2026-12-11. §22
 - **IMU parameters:** not in this repo. No IMU document, config or measurement exists to link.
 
@@ -1872,13 +1872,10 @@ off) straight after the last `F`, so that flash lasted under a millisecond,
 against a 10 µs exposure every 33 ms. `led.py` now waits out the flash
 before the `L` when a run ends normally.
 
-- **The fix is not verified on hardware**: nothing that opens the cameras
-  or the board was run after it. To check, with 5 flashes: start
-  `src/08_sync/build/sync --label ledcheck --seconds 30`, and when its
-  table has printed, in a second terminal
-  `.venv/bin/python python/led.py run --port PORT --trials 5 --label ledcheck`.
-  Then `latency.py analyze` on the two sessions should read `5 seen by
-  every camera` and `miss` 0 (Open items #32).
+- **The fix is verified on hardware**, 2026-12-11, with a 5-flash run on
+  the rig: `sync_ledcheck_20261211_160225` + `led_ledcheck_20261211_160242`.
+  5 flashes acknowledged, 5 inside the recording, 5 seen by every camera,
+  `miss` 0 on all ten: the last flash is no longer lost.
 
 **Stray blobs, run 2 only.**
 
@@ -2145,8 +2142,8 @@ discrepancy, 2026-11-07 (§16).
     constructor repeats the discovery wait (§21). Every tool that opens all
     ten pays it.
 32. **LED latency rig** (§23).
-    - The last-flash fix in `python/led.py` is not verified on hardware; the
-      5-flash check is in §23.
+    - Closed 2026-12-11: the last-flash fix in `python/led.py` is verified
+      on hardware (5 of 5 flashes seen by every camera, §23).
     - The parts list in RUNBOOK §15 describes the first build. The rig used
       on 2026-12-11 has a stronger 850 nm LED and no ping-pong ball; its
       parts and wiring are to be confirmed by Cidney.
