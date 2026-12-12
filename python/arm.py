@@ -563,7 +563,9 @@ class Arm:
             socket.create_connection((self.ip, self.port), timeout=CONNECT_TIMEOUT_S).close()
         except OSError as e:
             raise ArmError(f"cannot reach {self.ip}:{self.port} ({e}). "
-                           "Check the 192.168.1.11/24 address on enp6s0 (RUNBOOK §13).") from e
+                           "Check that the wired interface holds 192.168.1.11/24 "
+                           "(`ip -brief -4 addr`) and that the arm is powered "
+                           "(RUNBOOK §13).") from e
 
         self._transport = TCPTransport()
         self._transport.connect(self.ip, self.port)

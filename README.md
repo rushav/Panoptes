@@ -90,8 +90,14 @@ sessions the principal point cx repeated to 1.0 px; numbers in
 - **Frame groups from all ten cameras** through the SDK's `cModuleSync`,
   recorded with every blob and every clock the SDK attaches
   (`src/08_sync`). In 60 s recordings, with the volume empty and with one
-  marker moving, all 1800 groups were complete at 30 Hz. Whether the ten exposures actually coincide is not measured
+  marker moving, all 1800 groups were complete at 30 Hz
   ([FINDINGS §21](docs/FINDINGS.md#21-frame-groups-through-cmodulesync)).
+- **A flashed-LED check of those groups** (`python/led.py`,
+  `python/latency.py`, `firmware/led`). In two runs of 599 flashes every
+  camera first saw each flash in the same frame, which bounds the spread
+  of the ten exposures at 0.2 ms, and a frame group reached the host about
+  4 to 5 ms after exposure
+  ([FINDINGS §23](docs/FINDINGS.md#23-led-flash-same-frame-check-and-flash-to-host-latency)).
 
 **Not built yet**
 

@@ -38,13 +38,14 @@ expect: `[100%] Built target` for all 9 tools; `getcap` lists all 9 with `cap_ne
 ### 1.3 Network, discover, identify
 Start of every session. Details: §4.
 ```sh
-ip -brief link show enp6s0
-sudo tcpdump -i enp6s0 -n port 13013
+IF=$(ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//{print $1}'); echo "$IF"
+ip -brief link show "$IF"
+sudo tcpdump -i "$IF" -n port 13013
 src/01_discover/build/discover
 src/05_identify/build/identify [fps] [exposure] [threshold] [gain] [--size WxH]
 src/07_objdiag/build/objdiag <serial> [exposure] [threshold] [gain] [fps] [--sweep]
 ```
-expect: `UP ... LOWER_UP`; packets from 169.254.x.x; `settled on 10 camera(s)`, every row `Initialized`; every `identify` tile shows fps > 0.
+expect: the first line prints one interface name (`enp7s0` on 2026-12-11; the name can change, so it is looked up, never typed), and nothing if the wired port has lost its addresses (§4 troubleshooting, "`discover` finds 0 cameras"); `UP ... LOWER_UP`; packets from 169.254.x.x; `settled on 10 camera(s)`, every row `Initialized`; every `identify` tile shows fps > 0.
 
 ### 1.4 Stream, detect, focus
 One camera in grayscale. Details: §5.
@@ -129,7 +130,7 @@ expect: `git status` clean after the commit; no `build/`, `.venv/` or `analysis/
 E-stop pendant in reach, nothing inside the box. After power-up the arm rests on its joint stops: run `status`, and if a `limits` margin is negative, jog that joint to mid-range with the Web App before anything else. Motion only with `--yes`; first move is `move --dz 0.02 --yes`. Teach the eight viewpoints once per easel position, not per camera; again if the easel or arm base moves. Per camera: unmount it from the rig, mount it on the arm and tie its cable down at the bracket with slack through the wrist, unfold the arm, teach (once per easel position), probe, session twice, fit with `--status` by the flag rule (marginal if an fx/fy range is over 1.0 px or cx/cy over 3.0 px); capture at `--gain 0 --intensity 15 --exposure 8133`. All ten are done: the next stage is to remount all ten, re-learn masks once, then extrinsics (not built yet). Procedures in §13. Save a `hub` pose (board-centred, every joint mid-range) with `save-pose hub`: a session whose viewpoints span several arm configurations goes through it, and refuses to start without it. The continuous joints' cable turns are counted from the hub's angles and kept within ±`cable_window_deg` (`config/arm.yaml`); start with the cable unwrapped at the hub. Never start an `--orbit` session from Home: `save-pose` a board-centred pose and start from it. Camera on the arm, board on an easel ~1.0 m from the camera, leaned back 10–12°, P0 near x 0.43 m. The probe needs `capture --auto-dry --status-file`, the session `capture --auto --status-file`; board centred and fully visible for both. Details: §13.
 ```sh
 .venv/bin/pip install --no-deps -r python/requirements-arm.txt
-ip -brief addr show enp6s0
+ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//'
 .venv/bin/python python/arm.py status [--ip IP] [--port PORT] [--username U] [--password P]
 .venv/bin/python python/arm.py move [--dx M] [--dy M] [--dz M] [--dtx DEG] [--dty DEG] [--dtz DEG] [--yes]
 .venv/bin/python python/arm.py goto X Y Z TX TY TZ [--yes]
@@ -142,7 +143,7 @@ ip -brief addr show enp6s0
 .venv/bin/python python/arm_capture.py teach --status-file PATH [--force] [--ip IP] [--port PORT] [--username U] [--password P]
 .venv/bin/python python/arm_capture.py session --status-file PATH [--yes] [--poses | --orbit] [--from-pose NAME] [--speed-constraint DEG_S] [--ip IP] [--port PORT] [--username U] [--password P]
 ```
-expect: `enp6s0` lists `192.168.1.11/24` and a `169.254.x.x` address; `status` prints a `limits` line per actuator (`limit [low, high], margin M deg` or `continuous`) and ends `session closed`; `move`/`goto`/`joints`/`goto-pose` without `--yes` end `dry run: nothing sent`; `joints`/`goto-pose` print a `cable` line (each continuous joint's value to send, `short way` or `long way round: unwinding`, and its turns before and after) and, past 180° on one, a `waypoints` line; with `--yes`, `result     END` and an `error` line; `save-pose` ends `saved      NAME in config/arm_poses.yaml`; `probe --yes` prints six probe lines, the mapping, and `wrote config/arm_camera.yaml`; `teach` ends with `far/near` and `families` lines; `session` prints the `taught` line, all 27 viewpoints, `checks` and `families` (and `hub` if one is needed) and a `cable` line before anything moves (`--orbit`: `board` and `cap`); `session --yes` prints `NAME: viewpoint abandoned (...)` or `NAME: viewpoint at reach edge (...)` when it gives up a viewpoint and moves on, ends every pose line with `turns J1 … J4 … J6 …`, and ends with a `summary` block (its `cable` line gives the net turns, 0 for each joint after a return to P0) and writes `session_arm.json` into the capture's session folder.
+expect: the `ip` line prints one wired interface with a `169.254.x.x` address and `192.168.1.11/24` (no output: §4 troubleshooting); `status` prints a `limits` line per actuator (`limit [low, high], margin M deg` or `continuous`) and ends `session closed`; `move`/`goto`/`joints`/`goto-pose` without `--yes` end `dry run: nothing sent`; `joints`/`goto-pose` print a `cable` line (each continuous joint's value to send, `short way` or `long way round: unwinding`, and its turns before and after) and, past 180° on one, a `waypoints` line; with `--yes`, `result     END` and an `error` line; `save-pose` ends `saved      NAME in config/arm_poses.yaml`; `probe --yes` prints six probe lines, the mapping, and `wrote config/arm_camera.yaml`; `teach` ends with `far/near` and `families` lines; `session` prints the `taught` line, all 27 viewpoints, `checks` and `families` (and `hub` if one is needed) and a `cable` line before anything moves (`--orbit`: `board` and `cap`); `session --yes` prints `NAME: viewpoint abandoned (...)` or `NAME: viewpoint at reach edge (...)` when it gives up a viewpoint and moves on, ends every pose line with `turns J1 … J4 … J6 …`, and ends with a `summary` block (its `cable` line gives the net turns, 0 for each joint after a return to P0) and writes `session_arm.json` into the capture's session folder.
 
 ### 1.12 Frame sync
 All ten cameras, masks learned at `config/mask.yaml`'s settings, from the repo root. Startup takes about a minute. Details: §14.
@@ -152,6 +153,22 @@ src/08_sync/build/sync --label marker
 src/08_sync/build/sync [--seconds N] [--label TEXT] [--delivery complete|favor-timely|timely] [--cameras N] [--warmup S] [--config DIR] [--out DIR]
 ```
 expect: ten rows reading `object` and `yes`; `cModuleSync: 10 cameras, delivery complete (asked complete), incomplete groups allowed`; after 60 s a `=== frame sync summary ===` block with `complete 1800 of 1800 (100.00%)`, `group rate 30.000 Hz`, `0 gaps`, and `wrote .../sync_<label>_<timestamp>/{groups.jsonl,session.json}`.
+
+### 1.13 LED latency and sync check
+Bare LED at the aim point, volume otherwise empty, masks learned. `sync` in one terminal, `led.py run` in a second once sync's table has printed; let sync end on its own. Details: §15.
+```sh
+.venv/bin/pip install -r python/requirements-latency.txt
+.venv/bin/python python/led.py clock
+.venv/bin/python python/led.py ping --port PORT [--count N]
+.venv/bin/python python/led.py hold --port PORT
+.venv/bin/python python/led.py run --port PORT [--trials N] [--min-gap S] [--max-gap S] [--label TEXT] [--out DIR] [--seed N]
+src/08_sync/build/sync --label ledoff --seconds 10
+src/08_sync/build/sync --label ledsync --seconds 960
+.venv/bin/python python/latency.py blobs <sync_session>
+.venv/bin/python python/latency.py analyze <sync_session> <led_session> [--radius PX] [--window-ms MS] [--out DIR] [--no-plot]
+.venv/bin/python python/latency.py --self-test
+```
+expect: `clock` ends `matches 08_sync host_mono_ns: yes`; `ping` ends `timeouts: 0`; `blobs` reads 0.0% on every camera with the LED off, 100.0% with max blobs 1 with it held on; `run` ends `flashes acknowledged: N of N  timeouts: 0  bad replies: 0`; `analyze` reads `600 seen by every camera`, `miss` 0, `early` 0, `stray out` 0, `stray in` 0 and `lit frames` 5–6 on every camera, an `on edge` and an `off edge` line, a `host receive gaps` line and the Q2 lines, and writes `analysis/latency/<sync_session>.json` and `_latency.png`; self-test `27/27 passed`.
 
 ---
 
@@ -178,6 +195,11 @@ rm -rf .venv && python3 -m venv .venv
 3. **Python venv.** Required: Ubuntu 24.04 refuses `pip install` outside one.
    Versions are pinned in `python/requirements.txt`. The `rm -rf .venv` in
    the block makes the same lines work for a first install and for a rebuild.
+   - Two more files are installed only for the tasks that need them, and
+     again after the venv is rebuilt: `python/requirements-arm.txt` for the
+     arm (§13, with `--no-deps`) and `python/requirements-latency.txt`
+     (`pyserial`, `matplotlib`) for the LED check (§15):
+     `.venv/bin/pip install -r python/requirements-latency.txt`.
 4. **Verify** with the last line: a 5.x version and `True`.
 5. **Keep both OpenCVs.** C++ uses 4.6, Python 5.x; don't unify them
    (FINDINGS §2 rule 13, §18).
@@ -247,18 +269,44 @@ The command block is §1.2; it appears only there.
 ## 4. Network, discovery and object mode
 
 ```sh
-ip -brief link show enp6s0
-sudo tcpdump -i enp6s0 -n port 13013
+IF=$(ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//{print $1}'); echo "$IF"
+ip -brief link show "$IF"
+sudo tcpdump -i "$IF" -n port 13013
 src/01_discover/build/discover
 src/05_identify/build/identify [fps] [exposure] [threshold] [gain] [--size WxH]
 src/07_objdiag/build/objdiag <serial> [exposure] [threshold] [gain] [fps] [--sweep]
 ```
 
-1. **Link.** The cameras are on PoE from a switch on host NIC **`enp6s0`**,
-   dedicated and link-local only (internet comes over Wi-Fi). Want `UP ...
-   LOWER_UP`. If it isn't configured, one way with NetworkManager is
-   `nmcli connection add type ethernet ifname enp6s0 con-name cameras ipv4.method link-local ipv6.method disabled`
-   (*unverified*: how this host was set up is not recorded).
+1. **Link.** The cameras are on PoE from a switch on the host's one wired
+   NIC, which also carries the arm (§13); internet comes over Wi-Fi.
+   - **The interface name is not fixed.** It is `enp7s0` on 2026-12-11
+     (MAC `7C:CF:0F:86:10:19`) and has changed before (FINDINGS §22). Never
+     type it from memory: the first line of the block finds the wired
+     interface holding both a `169.254.x.x` address (cameras) and
+     `192.168.1.11/24` (arm) and puts its name in `$IF`.
+   - Want one name printed, then `UP ... LOWER_UP`. Nothing printed means the
+     port has lost its addresses: see troubleshooting, "`discover` finds 0
+     cameras".
+   - **The NetworkManager profile** is `Wired connection 1`. Read it with
+     `nmcli -f connection.interface-name,802-3-ethernet.mac-address,connection.autoconnect,ipv4.method,ipv4.addresses,ipv4.link-local connection show "Wired connection 1"`.
+     Want: `interface-name` empty (`--`), `mac-address` the NIC's MAC,
+     `autoconnect` `yes`, `ipv4.method` `manual`, `ipv4.addresses`
+     `192.168.1.11/24`, `ipv4.link-local` `3 (enabled)`. It is bound to the
+     MAC, not to an interface name, so it follows the port through a rename.
+   - **On a fresh machine,** create it (*unverified*: this command has not
+     been run; it is written from the profile's readback). `<MAC>` is the
+     wired port's address from `ip -brief link`:
+     ```sh
+     nmcli connection add type ethernet con-name "Wired connection 1" ifname '*' \
+       802-3-ethernet.mac-address <MAC> connection.autoconnect yes \
+       ipv4.method manual ipv4.addresses 192.168.1.11/24 ipv4.link-local enabled
+     nmcli connection up "Wired connection 1"
+     ```
+     No gateway and no DNS: the default route stays on Wi-Fi. If
+     NetworkManager has already made its own DHCP profile for the port
+     (`Wired connection 2` on this laptop), turn its autoconnect off, as in
+     troubleshooting below; the camera switch has no DHCP server, so that
+     profile can never finish activating.
 2. **Broadcasts.** Cameras self-assign 169.254.x.x and broadcast on UDP
    13013. Want packets from 169.254.x.x. Ctrl-C to stop.
 3. **`discover`** takes no arguments. It prints the device count as it grows,
@@ -301,6 +349,26 @@ src/07_objdiag/build/objdiag <serial> [exposure] [threshold] [gain] [fps] [--swe
 
 **Troubleshooting**
 
+- **`discover` finds 0 cameras with the cameras powered** (`discovery: 0
+  device(s) so far`, repeating), or the first line of the block prints no
+  interface. The wired port has no IPv4 address, usually because
+  NetworkManager is running the wrong profile on it.
+  1. `ip -brief link`: find the wired interface (`en...`) and its MAC. Want
+     `UP ... LOWER_UP`. The name may not be the one you remember.
+  2. `ip -brief addr`: that interface should list a `169.254.x.x` address
+     and `192.168.1.11/24`. `UP` with no IPv4 address is this fault.
+  3. `nmcli -f NAME,TYPE,DEVICE,STATE connection show --active`: the
+     interface should carry `Wired connection 1`, `activated`. A different
+     profile on it, stuck at `activating`, is a DHCP profile waiting for a
+     server the camera switch doesn't have.
+  4. Fix, with `<IF>` and `<MAC>` from step 1 and `<other>` the wrong profile
+     from step 3 (skip that line if there is none):
+     ```sh
+     nmcli connection modify "Wired connection 1" connection.interface-name "" 802-3-ethernet.mac-address <MAC>
+     nmcli connection modify "<other>" connection.autoconnect no
+     nmcli connection up "Wired connection 1" ifname <IF>
+     ```
+  5. Repeat step 2, then `discover`: `settled on 10 camera(s)`.
 - **`NO-CARRIER`.** Nothing plugged in, or the cameras are unpowered.
 - **Link up, silence on 13013.** The cameras aren't broadcasting.
   Power-cycle the PoE switch.
@@ -843,7 +911,7 @@ change rather than assuming it.
 
 ```sh
 .venv/bin/pip install --no-deps -r python/requirements-arm.txt
-ip -brief addr show enp6s0
+ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//'
 .venv/bin/python python/arm.py status [--ip IP] [--port PORT] [--username U] [--password P]
 .venv/bin/python python/arm.py move [--dx M] [--dy M] [--dz M] [--dtx DEG] [--dty DEG] [--dtz DEG] [--yes]
 .venv/bin/python python/arm.py goto X Y Z TX TY TZ [--yes]
@@ -943,10 +1011,11 @@ or anyone is at risk, use the E-stop.
 
 **Procedure**
 
-1. **Network: already done.** `enp6s0` carries both the cameras and the arm:
-   a second static address, `192.168.1.11/24`, alongside the link-local
-   address the cameras use, which stays. Check with the second line: both
-   addresses listed.
+1. **Network: already done.** The wired NIC carries both the cameras and
+   the arm: a static address, `192.168.1.11/24`, alongside the link-local
+   address the cameras use, both from the one profile in §4 step 1. Check
+   with the second line: it prints the interface with both addresses. The
+   line doesn't name the interface, because the name can change (§4).
 2. **Install the Kortex API, once per venv** (and again after the venv is
    rebuilt, §2). `--no-deps` is required: the wheel pins `protobuf==3.5.1`,
    which cannot import on Python 3.12, and the file pins 3.20.3 instead
@@ -1537,8 +1606,12 @@ Every camera has been off its rig position, so every mask is wrong
   returned to P0. Read capture's `no frames` / `restarting` lines, then see
   §9 troubleshooting.
 - **`arm: cannot reach 192.168.1.10:10000 (timed out)`.** `192.168.1.11/24`
-  is missing from `enp6s0`, or the arm is off or still booting. Check
-  `ip -brief addr show enp6s0`, then `ping -c 3 192.168.1.10`.
+  is missing from the wired interface, or the arm is off or still booting.
+  Check `ip -brief -4 addr` (the wired interface should list
+  `192.168.1.11/24`; if not, §4 troubleshooting, "`discover` finds 0
+  cameras"), then `ping -c 3 192.168.1.10`. `Destination Host Unreachable`
+  from `192.168.1.11` means the address is there and the arm isn't
+  answering.
 - **`arm: session refused`.** Check the credentials first. If they are
   right, close other clients (e.g. the Kinova Web App) and retry.
 - **`REFUSED, nothing sent` / `current pose: ... outside`.** The arm is
@@ -1637,3 +1710,147 @@ ARCHITECTURE §10.
 - **Every camera shows one blob in an "empty" volume.** Something
   reflective is in view of all ten. It doesn't affect the sync numbers, but
   the recording isn't an empty-volume one.
+
+## 15. LED latency and sync check
+
+```sh
+.venv/bin/python python/led.py clock
+.venv/bin/python python/led.py ping --port PORT [--count N]
+.venv/bin/python python/led.py hold --port PORT
+.venv/bin/python python/led.py run --port PORT [--trials N] [--min-gap S] [--max-gap S] [--label TEXT] [--out DIR] [--seed N]
+.venv/bin/python python/latency.py blobs <sync_session>
+.venv/bin/python python/latency.py analyze <sync_session> <led_session> [--radius PX] [--window-ms MS] [--out DIR] [--no-plot]
+```
+
+| `led.py` | Flag | Default | Does |
+|---|---|---|---|
+| `ping`, `hold`, `run` | `--port` | required | The board's serial port, `/dev/ttyACM*` |
+| `ping` | `--count N` | 1000 | Round trips to time; LED stays off |
+| `run` | `--trials N` | 600 | Flashes |
+| `run` | `--min-gap S`, `--max-gap S` | 1.0, 2.0 | Gap between flashes, uniform in this range; `--min-gap` at least 0.4 |
+| `run` | `--label TEXT` | none | Folder name; letters, digits, `-`, `_` |
+| `run` | `--out DIR` | `$HOME/panoptes-data/sessions` | Session root |
+| `run` | `--seed N` | none | Repeatable gaps |
+
+| `latency.py analyze` | Default | Does |
+|---|---|---|
+| `--radius PX` | 20 | Blobs within this many px of a camera's LED position count as lit; 0 counts any blob |
+| `--window-ms MS` | 400 | How long after a flash's send to look for its first lit frame |
+| `--out DIR` | `analysis/latency` | Where the JSON and PNG go |
+| `--no-plot` | off | Skip the figure |
+
+Keep the LED out of the volume while masks are learned.
+
+`led.py` and `latency.py` need `python/requirements-latency.txt` (§2). Run
+both tools on the rig laptop, in the same boot as `sync`: the two logs are
+joined on that machine's clock.
+
+**Parts (first build; to be confirmed by Cidney).** Seeed XIAO ESP32S3,
+850 nm 5 mm IR LED, 2N2222 NPN transistor, 47 Ω and 1 kΩ resistors. The
+rig in use has a stronger 850 nm LED in place of the 5 mm one, and no
+ping-pong ball. Its parts and any wiring change are not recorded here yet
+(FINDINGS Open items #32); until they are, treat the list and the table
+below as the first build's.
+
+**Wiring.**
+
+| From | Through | To |
+|---|---|---|
+| XIAO 5V | 47 Ω | LED long leg |
+| LED short leg | | transistor collector |
+| transistor emitter | | XIAO GND |
+| XIAO D0 | 1 kΩ | transistor base |
+
+Nothing on 3V3. Transistor leg order: from its datasheet.
+
+**Firmware.** `firmware/led/led.ino`. Arduino IDE, board XIAO_ESP32S3,
+Tools → USB CDC On Boot → Enabled.
+
+**Port.** `/dev/ttyACM0` on the rig laptop when the board is the only such
+device; `ls /dev/ttyACM*` lists them. On Linux the board replies only
+while DTR is raised. `led.py` raises it; there is nothing to set.
+
+**How long to record.** `sync` must still be recording when the last flash
+ends, and should stop on its own.
+
+- 600 flashes at the default gaps take about 900 s (the mean gap is 1.5 s;
+  `led.py run` prints its own estimate). Record that plus a minute:
+  `--seconds 960`.
+- For other values: `--seconds` = trials × (min-gap + max-gap) / 2 + 60.
+- Start `led.py run` when sync's table has printed, not before: the
+  recording starts shortly after it.
+- Let `sync` reach its `--seconds`. Don't end it with Ctrl+C.
+
+**Procedure**
+
+1. **Desk.** `led.py hold`: the LED glows purple through a phone camera.
+   Enter turns it off. `led.py ping`: record min, median, p95, max.
+2. **Rig laptop.** `led.py clock` must print `yes`.
+   `led.py ping --count 1000`: `timeouts: 0`; record min, median, p95, max.
+3. **Place** the bare LED at the aim point, between cameras F and G
+   (`docs/panoptes_camera_layout.svg`), where all ten cameras see it.
+   Nothing else in the volume.
+4. **LED off.** `src/08_sync/build/sync --label ledoff --seconds 10`, then
+   `latency.py blobs <that session>`. Every camera reads 0.0%.
+5. **LED on.** Terminal 2: `led.py hold --port PORT`. Terminal 1:
+   `sync --label ledon --seconds 10`, then `blobs`. Every camera reads
+   100.0%, max blobs 1. Enter in terminal 2 turns the LED off.
+6. **Record.** Terminal 1:
+   `src/08_sync/build/sync --label ledsync --seconds 960`. Wait for its
+   table. Terminal 2: `led.py run --port PORT --label ledsync`. It ends
+   `flashes acknowledged: 600 of 600  timeouts: 0  bad replies: 0`, about a
+   minute before sync does. Stay out of the volume until sync has ended.
+7. **Analyze.** `latency.py analyze <sync_session> <led_session>`.
+8. **Read the output.**
+   - `seen by every camera` equals the flashes inside the recording, and
+     both equal the flashes acknowledged.
+   - Per camera: `miss` 0, `early` 0, `stray out` 0, `stray in` 0,
+     `lit frames` 5–6.
+   - `constant frame ID offsets`: `none`, or the cameras listed.
+   - `on edge` and `off edge`: for each, the count of trials that disagree,
+     the share, and the bound on the spread across cameras. The bound is
+     one-sided 97.5%.
+   - `host receive gaps`: 0, or each gap with
+     `flashes that landed on it: none`.
+   - Q2: the midpoint line; the reply and send lines bound it.
+9. **Second run** if time allows: steps 6–8 again, with another `--label`.
+   Report each run on its own; don't add their trial counts together.
+10. **Results** go to FINDINGS: session names, trial count, round trip, the
+    Q1 numbers for both edges, the per-camera table, the Q2 numbers, the
+    figure's path, and anything from the troubleshooting list that
+    happened.
+11. **After changing `latency.py`:** `latency.py --self-test` reads
+    `27/27 passed`.
+
+**Troubleshooting**
+
+- **`the LED firmware did not answer`.** Wrong `--port`, the board is
+  unplugged, the firmware was flashed without USB CDC On Boot, or another
+  program (the Arduino serial monitor) holds the port.
+- **A camera not 0.0% in step 4.** A reflection: tape it black, or move
+  what is reflecting out of view.
+- **A camera not 100.0% in step 5.** Too dim or not in view: re-aim the
+  LED, or use a stronger one. Not a camera setting.
+- **`miss` on one camera.** It doesn't see the LED: check its view.
+- **`miss` 1 on every camera, `seen by every camera` one short.** One flash
+  was cut short. Ctrl+C in `led.py run` turns the LED off at once, so an
+  interrupted run can lose its last flash; so can a `sync` that stopped
+  before the LED run did. The other trials stand.
+- **`early` above 0.** A reflection within `--radius` of the LED, or the
+  LED stuck on.
+- **`stray out` or `stray in` above 0 with `miss` 0 and `early` 0.**
+  Something other than the LED made a blob. It was more than `--radius`
+  from the LED, so Q1 and Q2 don't contain it and the run stands.
+  - Record the camera and both counts in FINDINGS.
+  - Find when and where: the blobs are in that camera's rows of
+    `groups.jsonl`, with `host_mono_ns` for the time.
+  - A short episode is something that passed through the camera's view.
+    Nothing to fix; keep people and loose objects out for the next run.
+  - A blob in the same place through the whole recording is a reflection.
+    It would have shown in step 4; remove or tape it, relearn that
+    camera's mask if needed (§6), and record again.
+- **A flash listed under a host receive gap.** That trial's Q2 latency
+  contains a stall on the host, not the cameras' delay. Its Q1 result is
+  unaffected. Quote the Q2 maximum with and without it.
+- **`lit frames` 6–7 or 4–5.** The firmware's `FLASH_MS` is not 200, or the
+  frame rate is not 30 fps. Check both before trusting the run.

@@ -44,10 +44,19 @@ not here.
 ## Network
 
 Cameras self-assign link-local addresses and broadcast discovery on
-UDP 13013. Host NIC `enp6s0` is link-local only and dedicated to the
-camera network; internet comes over Wi-Fi.
+UDP 13013. They reach the host on its one wired NIC, which holds a
+link-local address for them and `192.168.1.11/24` for the Kinova arm;
+internet comes over Wi-Fi.
 
-    sudo tcpdump -i enp6s0 -n port 13013   # confirm a camera is alive
+The NIC is `enp7s0` on 2026-12-11 (MAC `7C:CF:0F:86:10:19`). The name has
+changed before and can change again
+([FINDINGS.md](../FINDINGS.md#22-the-wired-interface-name-changed-and-discovery-found-nothing)),
+so find it instead of typing it:
+
+    IF=$(ip -brief -4 addr | awk '/169\.254\./ && /192\.168\.1\.11\//{print $1}'); echo "$IF"
+    sudo tcpdump -i "$IF" -n port 13013   # confirm a camera is alive
+
+Profile and recovery: [RUNBOOK.md §4](../RUNBOOK.md#4-network-discovery-and-object-mode).
 
 Discovery is staggered and can list a serial twice; see
 [FINDINGS.md](../FINDINGS.md#10-device-discovery-is-staggered-and-can-duplicate).
