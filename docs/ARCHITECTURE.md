@@ -1566,7 +1566,171 @@ renamed).
 
 **What it does not do.** No latency measurement, no labelling, no
 triangulation, and nothing from `config/layout.yaml`. It records blobs and
-clocks for later steps to use.
+clocks for later steps to use. The first such step is the LED check, §11.
+
+---
+
+## 11. LED latency and sync check (`led.py`, `latency.py`)
+
+**Files:** `firmware/led/led.ino`, `python/led.py`, `python/latency.py`,
+`python/requirements-latency.txt`. No C++ is involved: the cameras are
+recorded by `08_sync` (§10), unchanged.
+
+**Question.** §10 left two things open: whether frame ID N is the same
+exposure on every camera, and how long a frame group takes to reach the
+host. Both need an event every camera sees at a time the host knows. An
+LED switched by the host is that event. Results:
+[FINDINGS §23](FINDINGS.md#23-led-flash-same-frame-check-and-flash-to-host-latency).
+
+**This is a measurement of PANOPTES, not a signal for the drone.** Nothing
+here is read by VESPR.
+
+**Firmware.** A Seeed XIAO ESP32S3 switches the LED through a transistor
+on pin D0. The protocol is one byte in, one line out:
+
+| Byte | LED | Reply |
+|---|---|---|
+| `F` | on, off again after `FLASH_MS` (200) | `F` |
+| `H` | on until `L` | `H` |
+| `L` | off | `L` |
+
+- The pin changes **before** the reply is sent, so the LED went on between
+  the host's send and the host's receipt of the reply.
+- The off time is polled: `loop()` turns the LED off once
+  `millis() - on_at >= FLASH_MS`. `millis()` counts whole milliseconds and
+  the flash starts somewhere inside one, so the on-time is between 199 and
+  200 ms. Six frame periods at 30 fps are 200.0 ms, so a flash lights five
+  or six consecutive frames, not six or seven (*inferred* from the code;
+  consistent with the measured 591 to 8 split, FINDINGS §23).
+- `L` during a flash ends it at once.
+
+**`led.py`.** Four subcommands: `clock`, `ping`, `hold`, `run`.
+
+- **Timestamps bracket the LED.** `command()` reads the clock, writes the
+  byte, flushes, reads one line, reads the clock again. `t_send_ns` and
+  `t_reply_ns` are therefore hard bounds on when the LED went on, however
+  the USB round trip divides. The analysis uses the midpoint and reports
+  both ends.
+- **Random gaps.** `run` waits a uniform random 1.0–2.0 s between flashes
+  (`--min-gap`, `--max-gap`), so each flash lands at a random point in the
+  frame period. Both questions rely on that: a flash can only split the
+  cameras if it lands between two cameras' exposures, and the latency
+  distribution is only one period wide if the phase is uniform.
+- **DTR.** The port is opened with DTR raised and RTS low. On Linux the
+  board's native USB port replies only with DTR raised (observed; the
+  reason is not established, FINDINGS §23).
+- **End of a run.** A clean-up `L` is always sent. After the last flash of
+  a full run `led.py` first waits `FLASH_S + 0.05` s, so that flash is as
+  long as the others; on Ctrl+C the `L` goes at once. `FLASH_S` in
+  `led.py` and `FLASH_MS` in the firmware are two copies of one number,
+  kept equal by hand.
+- **Port check.** `open_board()` sends `L` and exits unless `L` comes back.
+
+**The shared clock.** `led.py` stamps with `time.monotonic_ns()` and
+`08_sync` stamps each group with `std::chrono::steady_clock` (`lib/camera.cpp`,
+`FrameSync::next`). On Linux both are `CLOCK_MONOTONIC` of the same
+machine, so the two logs can be joined with no offset to estimate.
+`led.py clock` checks the Python side and exits non-zero otherwise. Both
+tools also write Unix time and the monotonic clock together in their
+`session.json`, which gives an independent check after the fact. **Both
+tools must run on the same computer, in the same boot.**
+
+**`flashes.jsonl`** (`led_<label>_<stamp>/`): one line per flash.
+
+| Field | Meaning |
+|---|---|
+| `i` | Flash index, 0-based |
+| `t_send_ns` | `CLOCK_MONOTONIC` just before the byte was written |
+| `t_reply_ns` | The same clock just after the reply line was read |
+| `reply` | `"F"`; `null` on a timeout; anything else is a bad reply |
+
+The folder's `session.json` holds `tool` (`"led"`), `format` (2), `label`,
+`created`, `ended` (`running`, `done`, `interrupted`), `host`
+(`unix_time_s`, `mono_ns`, `clock`), `port`, `flash_s`, `requested`
+(`trials`, `min_gap_s`, `max_gap_s`, `seed`) and `summary`
+(`flashes_acknowledged`, `timeouts`, `bad_replies`, `round_trip`).
+
+**`latency.py analyze`.** Reads a sync session's `groups.jsonl` (§10) and
+an LED session's `flashes.jsonl`. A frame's time is its group's
+`host_mono_ns`.
+
+1. **Flashes used.** Those acknowledged with `F` whose window, from the
+   send to `--window-ms` (400) later, lies inside the recording.
+2. **LED position.** Per camera, the median position of every blob seen
+   inside a window. A frame is *lit* on a camera if a blob lies within
+   `--radius` (20 px) of that position.
+3. **First lit frame.** Per flash and camera, the first lit frame received
+   after the send. The frame before it must be the previous frame ID and
+   dark; otherwise the trial is counted `early` for that camera and
+   dropped. No lit frame in the window is a `miss`. The count of
+   consecutive lit frames from there is the trial's `lit frames`.
+4. **Constant offsets.** A camera whose frame IDs are a fixed number ahead
+   would disagree in every trial. That is a labelling fact, not timing, so
+   the median offset from each trial's majority is found first and removed.
+5. **On edge.** A trial disagrees if, after that, any camera's first lit
+   frame ID differs from the majority's.
+6. **Off edge.** The same comparison on the last lit frame ID. It is a
+   second edge in every trial, timed by the board and not by the host.
+7. **The bound.** If two cameras expose a fixed time δ apart, an LED edge
+   falls between them, and splits them, in a share δ/T of flashes (T the
+   frame period, phase uniform). So an upper bound on the share that
+   disagree, times T, bounds δ. The share's bound is the upper limit of
+   the two-sided 95% Clopper-Pearson interval, which is a one-sided 97.5%
+   bound; for 0 of n it is 1 − 0.025^(1/n). It says nothing about a camera
+   that is late only occasionally.
+8. **Stray blobs.** Per camera: frames with any blob outside every window
+   (`stray out`), and frames inside a window, or in the 50 ms before its
+   send, with a blob outside the radius (`stray in`). With `--radius 0`
+   the LED cannot be told from anything else and `stray in` stays 0.
+9. **Host receive gaps.** Consecutive groups more than 1.5 frame periods
+   apart, each with the flashes whose interval from send to first lit
+   group overlaps it. Such a flash carries the stall in its latency.
+10. **Q2.** Per trial, the host time of the first lit group minus the
+    LED-on time, taken three ways: the round-trip midpoint, the reply
+    (lower bound) and the send (upper bound).
+
+**What Q2 spans.** From the LED turning on to `GetFrameGroup` returning on
+the host. That contains the wait for the next exposure (0 to one frame
+period, uniform), the camera's blob detection and centroid, the network,
+and the SDK's grouping, which under complete delivery waits for the
+slowest camera. It ends before the blobs are copied out of the group, so
+nothing the host does with a group is in it. The minimum over many trials,
+the mean minus T/2 and the maximum minus T each estimate the part that is
+not waiting.
+
+**Analysis JSON** (`analysis/latency/<sync_session>.json`, tracked; the
+`_latency.png` histogram beside it is gitignored and rewritten by
+`analyze`):
+
+| Field | Meaning |
+|---|---|
+| `sync_session`, `led_session` | Folder names |
+| `settings` | `radius_px`, `window_ms` |
+| `frame_period_ms` | Median interval between group host times |
+| `flashes` | `acknowledged`, `inside_recording`, `seen_by_all` |
+| `round_trip_ms` | `n`, `min`, `p5`, `median`, `p95`, `max` over the trials seen by all |
+| `led_position_px` | Per camera, `[x, y]` |
+| `recording` | `groups`, `host_gap_threshold_ms`, `host_gaps` (each `t_s` from the first group, `gap_ms`, `flashes`) |
+| `stray_frames_outside_flashes`, `stray_frames_inside_flashes`, `stray_frames_total` | Per camera |
+| `q1` | `bound` (what the upper bounds are), `trials`, `trials_raw_frame_ids_differ`, `constant_frame_id_offset`, `trials_disagree`, `share_disagree`, `share_upper95`, `spread_upper95_ms`, `per_camera` (`seen`, `not_seen`, `lit_before_send`, `offset_counts`, `disagree`, `skew_upper95_ms`, `lit_run_frames`), `off_edge` (`trials`, `trials_disagree`, `share_disagree`, `share_upper95`, `spread_upper95_ms`, `per_camera`) |
+| `q2_ms` | `led_on_midpoint`, `led_on_reply_bound`, `led_on_send_bound`, each a summary |
+| `trials` | Per trial seen by all: `i`, `latency_mid_ms`, `disagree`, `off_disagree`, `first_frame_id` and `last_frame_id` per camera |
+
+The keys ending `upper95` keep their names from before the bound was
+relabelled; `q1.bound` states what they are.
+
+**`latency.py blobs`** prints, per camera, the share of frames with a blob
+and the most blobs in one frame: the LED-off and LED-on checks.
+
+**Self-test** (`latency.py --self-test`, 27 checks, no hardware). It writes
+synthetic sessions with known answers and analyses them: a clean rig (LED
+on for 199.5 ms, a stray blob on one camera every 97th frame), a rig with
+one camera exposing 3 ms late and another carrying frame IDs one ahead,
+and a rig where one group reaches the host 60 ms late on a flash.
+
+**What it does not do.** It does not open the cameras, and it measures no
+stage after the frame group. One LED is one point: it says nothing about
+position accuracy.
 
 ---
 
@@ -1574,6 +1738,6 @@ clocks for later steps to use.
 
 Marker labeling, extrinsics (wand and L-frame), reference markers,
 rigid-body pose, and streaming output. Frame groups are recorded (§10);
-nothing consumes them yet.
+only the LED check (§11) reads them.
 The current state and open problems are in
 [FINDINGS.md → Open items](FINDINGS.md#open-items).

@@ -163,11 +163,15 @@ A standing rule for every change.
   OpenCV `FileStorage` (`%YAML:1.0` header), and string values with trailing
   comments must be quoted.
 - **Outputs.** `analysis/*.png` and `*.npz` are gitignored and regenerated;
-  `analysis/accuracy_study.json` is tracked. `logs/coverage_*.csv` are
+  `analysis/accuracy_study.json` is tracked. In `analysis/latency/`, the
+  `*.json` that `python/latency.py analyze` writes (one per sync session)
+  are tracked and the `*_latency.png` figures are gitignored and
+  regenerated. `logs/coverage_*.csv` are
   currently tracked, not ignored. Capture sessions go to
   `$HOME/panoptes-data/sessions`, outside the repo.
 - **Python** runs only via `.venv/bin/python`. Dependencies are pinned in
-  `python/requirements.txt`.
+  `python/requirements.txt`; the arm's and the LED check's extras are in
+  `python/requirements-arm.txt` and `python/requirements-latency.txt`.
 - **No absolute paths in code or docs.** Use repo-relative paths, `$HOME`, or
   `~`. (`07_mask`'s `MOCAP_CONFIG_DIR` is generated at configure time and is
   an open item.)

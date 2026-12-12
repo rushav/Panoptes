@@ -155,7 +155,7 @@ src/08_sync/build/sync [--seconds N] [--label TEXT] [--delivery complete|favor-t
 expect: ten rows reading `object` and `yes`; `cModuleSync: 10 cameras, delivery complete (asked complete), incomplete groups allowed`; after 60 s a `=== frame sync summary ===` block with `complete 1800 of 1800 (100.00%)`, `group rate 30.000 Hz`, `0 gaps`, and `wrote .../sync_<label>_<timestamp>/{groups.jsonl,session.json}`.
 
 ### 1.13 LED latency and sync check
-LED at the aim point, volume otherwise empty, masks learned. `sync` in one terminal, `led.py run` in a second once sync's table has printed. Details: §15.
+Bare LED at the aim point, volume otherwise empty, masks learned. `sync` in one terminal, `led.py run` in a second once sync's table has printed; let sync end on its own. Details: §15.
 ```sh
 .venv/bin/pip install -r python/requirements-latency.txt
 .venv/bin/python python/led.py clock
@@ -163,12 +163,12 @@ LED at the aim point, volume otherwise empty, masks learned. `sync` in one termi
 .venv/bin/python python/led.py hold --port PORT
 .venv/bin/python python/led.py run --port PORT [--trials N] [--min-gap S] [--max-gap S] [--label TEXT] [--out DIR] [--seed N]
 src/08_sync/build/sync --label ledoff --seconds 10
-src/08_sync/build/sync --label ledsync --seconds 1200
+src/08_sync/build/sync --label ledsync --seconds 960
 .venv/bin/python python/latency.py blobs <sync_session>
 .venv/bin/python python/latency.py analyze <sync_session> <led_session> [--radius PX] [--window-ms MS] [--out DIR] [--no-plot]
 .venv/bin/python python/latency.py --self-test
 ```
-expect: `clock` ends `matches 08_sync host_mono_ns: yes`; `ping` ends `timeouts: 0`; `blobs` reads 0.0% on every camera with the LED off, 100.0% with max blobs 1 with it held on; `run` ends `flashes acknowledged: N of N  timeouts: 0  bad replies: 0`; `analyze` prints the Q1 table and Q2 lines and writes `analysis/latency/<sync_session>.json` and `_latency.png`; self-test `15/15 passed`.
+expect: `clock` ends `matches 08_sync host_mono_ns: yes`; `ping` ends `timeouts: 0`; `blobs` reads 0.0% on every camera with the LED off, 100.0% with max blobs 1 with it held on; `run` ends `flashes acknowledged: N of N  timeouts: 0  bad replies: 0`; `analyze` reads `600 seen by every camera`, `miss` 0, `early` 0, `stray out` 0, `stray in` 0 and `lit frames` 5–6 on every camera, an `on edge` and an `off edge` line, a `host receive gaps` line and the Q2 lines, and writes `analysis/latency/<sync_session>.json` and `_latency.png`; self-test `27/27 passed`.
 
 ---
 
@@ -195,6 +195,11 @@ rm -rf .venv && python3 -m venv .venv
 3. **Python venv.** Required: Ubuntu 24.04 refuses `pip install` outside one.
    Versions are pinned in `python/requirements.txt`. The `rm -rf .venv` in
    the block makes the same lines work for a first install and for a rebuild.
+   - Two more files are installed only for the tasks that need them, and
+     again after the venv is rebuilt: `python/requirements-arm.txt` for the
+     arm (§13, with `--no-deps`) and `python/requirements-latency.txt`
+     (`pyserial`, `matplotlib`) for the LED check (§15):
+     `.venv/bin/pip install -r python/requirements-latency.txt`.
 4. **Verify** with the last line: a 5.x version and `True`.
 5. **Keep both OpenCVs.** C++ uses 4.6, Python 5.x; don't unify them
    (FINDINGS §2 rule 13, §18).
@@ -1719,7 +1724,7 @@ ARCHITECTURE §10.
 
 | `led.py` | Flag | Default | Does |
 |---|---|---|---|
-| `ping`, `hold`, `run` | `--port` | required | `/dev/ttyACM*` |
+| `ping`, `hold`, `run` | `--port` | required | The board's serial port, `/dev/ttyACM*` |
 | `ping` | `--count N` | 1000 | Round trips to time; LED stays off |
 | `run` | `--trials N` | 600 | Flashes |
 | `run` | `--min-gap S`, `--max-gap S` | 1.0, 2.0 | Gap between flashes, uniform in this range; `--min-gap` at least 0.4 |
@@ -1736,8 +1741,16 @@ ARCHITECTURE §10.
 
 Keep the LED out of the volume while masks are learned.
 
-**Parts.** Seeed XIAO ESP32S3, 850 nm 5 mm IR LED, 2N2222 NPN transistor,
-47 Ω and 1 kΩ resistors.
+`led.py` and `latency.py` need `python/requirements-latency.txt` (§2). Run
+both tools on the rig laptop, in the same boot as `sync`: the two logs are
+joined on that machine's clock.
+
+**Parts (first build; to be confirmed by Cidney).** Seeed XIAO ESP32S3,
+850 nm 5 mm IR LED, 2N2222 NPN transistor, 47 Ω and 1 kΩ resistors. The
+rig in use has a stronger 850 nm LED in place of the 5 mm one, and no
+ping-pong ball. Its parts and any wiring change are not recorded here yet
+(FINDINGS Open items #32); until they are, treat the list and the table
+below as the first build's.
 
 **Wiring.**
 
@@ -1750,33 +1763,94 @@ Keep the LED out of the volume while masks are learned.
 
 Nothing on 3V3. Transistor leg order: from its datasheet.
 
-**Firmware.** Arduino IDE, board XIAO_ESP32S3, Tools → USB CDC On Boot → Enabled.
+**Firmware.** `firmware/led/led.ino`. Arduino IDE, board XIAO_ESP32S3,
+Tools → USB CDC On Boot → Enabled.
 
-1. **Desk.** `led.py hold`: the LED glows purple through a phone camera. Enter turns it off. 
-   `led.py ping`: record min, median, p95, max.
-2. **LED in a ping pong ball.** 5 mm hole, dome inside, legs out. `hold` again: the whole ball glows.
-3. **Rig laptop.** `led.py clock` must print `yes`. `led.py ping --count 1000`: record min, median, p95, max.
-4. **Place** the ball at the aim point, between cameras F and G (`docs/panoptes_camera_layout.svg`). 
+**Port.** `/dev/ttyACM0` on the rig laptop when the board is the only such
+device; `ls /dev/ttyACM*` lists them. On Linux the board replies only
+while DTR is raised. `led.py` raises it; there is nothing to set.
+
+**How long to record.** `sync` must still be recording when the last flash
+ends, and should stop on its own.
+
+- 600 flashes at the default gaps take about 900 s (the mean gap is 1.5 s;
+  `led.py run` prints its own estimate). Record that plus a minute:
+  `--seconds 960`.
+- For other values: `--seconds` = trials × (min-gap + max-gap) / 2 + 60.
+- Start `led.py run` when sync's table has printed, not before: the
+  recording starts shortly after it.
+- Let `sync` reach its `--seconds`. Don't end it with Ctrl+C.
+
+**Procedure**
+
+1. **Desk.** `led.py hold`: the LED glows purple through a phone camera.
+   Enter turns it off. `led.py ping`: record min, median, p95, max.
+2. **Rig laptop.** `led.py clock` must print `yes`.
+   `led.py ping --count 1000`: `timeouts: 0`; record min, median, p95, max.
+3. **Place** the bare LED at the aim point, between cameras F and G
+   (`docs/panoptes_camera_layout.svg`), where all ten cameras see it.
    Nothing else in the volume.
-5. **LED off.** `src/08_sync/build/sync --label ledoff --seconds 10`, then `latency.py blobs <that session>`. 
-   Every camera reads 0.0%.
-6. **LED on.** Terminal 2: `led.py hold --port PORT`. Terminal 1: `sync --label ledon --seconds 10`, then `blobs`.
-   Every camera reads 100.0%, max blobs 1. Enter in terminal 2 turns the LED off.
-7. **Record.** Terminal 1: `src/08_sync/build/sync --label ledsync --seconds 1200`. Wait for its table. 
-   Terminal 2: `led.py run --port PORT --label ledsync`. It ends before sync does.
-8. **Analyze.** `latency.py analyze <sync_session> <led_session>`.
-9. **Read the output.**
-   - `seen by every camera` equals the flashes inside the recording.
-   - Per camera: `miss` 0, `early` 0, `stray` 0, `lit frames` 6–7.
+4. **LED off.** `src/08_sync/build/sync --label ledoff --seconds 10`, then
+   `latency.py blobs <that session>`. Every camera reads 0.0%.
+5. **LED on.** Terminal 2: `led.py hold --port PORT`. Terminal 1:
+   `sync --label ledon --seconds 10`, then `blobs`. Every camera reads
+   100.0%, max blobs 1. Enter in terminal 2 turns the LED off.
+6. **Record.** Terminal 1:
+   `src/08_sync/build/sync --label ledsync --seconds 960`. Wait for its
+   table. Terminal 2: `led.py run --port PORT --label ledsync`. It ends
+   `flashes acknowledged: 600 of 600  timeouts: 0  bad replies: 0`, about a
+   minute before sync does. Stay out of the volume until sync has ended.
+7. **Analyze.** `latency.py analyze <sync_session> <led_session>`.
+8. **Read the output.**
+   - `seen by every camera` equals the flashes inside the recording, and
+     both equal the flashes acknowledged.
+   - Per camera: `miss` 0, `early` 0, `stray out` 0, `stray in` 0,
+     `lit frames` 5–6.
    - `constant frame ID offsets`: `none`, or the cameras listed.
-   - `trials with a timing disagreement`: the count, the share and the bound on the spread across cameras.
+   - `on edge` and `off edge`: for each, the count of trials that disagree,
+     the share, and the bound on the spread across cameras. The bound is
+     one-sided 97.5%.
+   - `host receive gaps`: 0, or each gap with
+     `flashes that landed on it: none`.
    - Q2: the midpoint line; the reply and send lines bound it.
-10. **Second run** if time allows: steps 7–9 again.
-11. **Results** go to FINDINGS: session names, trial count, round trip, the Q1 table, the Q2 numbers, the figure.
+9. **Second run** if time allows: steps 6–8 again, with another `--label`.
+   Report each run on its own; don't add their trial counts together.
+10. **Results** go to FINDINGS: session names, trial count, round trip, the
+    Q1 numbers for both edges, the per-camera table, the Q2 numbers, the
+    figure's path, and anything from the troubleshooting list that
+    happened.
+11. **After changing `latency.py`:** `latency.py --self-test` reads
+    `27/27 passed`.
 
 **Troubleshooting**
 
-- **A camera not 0.0% in step 5.** A reflection: tape it black, or remove the ball and use a sanded LED.
-- **A camera not 100.0% in step 6.** Too dim: a second LED in parallel with its own 47 Ω. Not a camera setting.
-- **`miss` on one camera.** It doesn't see the ball: check its view.
-- **`early` above 0.** A reflection within `--radius` of the LED, or the LED stuck on.
+- **`the LED firmware did not answer`.** Wrong `--port`, the board is
+  unplugged, the firmware was flashed without USB CDC On Boot, or another
+  program (the Arduino serial monitor) holds the port.
+- **A camera not 0.0% in step 4.** A reflection: tape it black, or move
+  what is reflecting out of view.
+- **A camera not 100.0% in step 5.** Too dim or not in view: re-aim the
+  LED, or use a stronger one. Not a camera setting.
+- **`miss` on one camera.** It doesn't see the LED: check its view.
+- **`miss` 1 on every camera, `seen by every camera` one short.** One flash
+  was cut short. Ctrl+C in `led.py run` turns the LED off at once, so an
+  interrupted run can lose its last flash; so can a `sync` that stopped
+  before the LED run did. The other trials stand.
+- **`early` above 0.** A reflection within `--radius` of the LED, or the
+  LED stuck on.
+- **`stray out` or `stray in` above 0 with `miss` 0 and `early` 0.**
+  Something other than the LED made a blob. It was more than `--radius`
+  from the LED, so Q1 and Q2 don't contain it and the run stands.
+  - Record the camera and both counts in FINDINGS.
+  - Find when and where: the blobs are in that camera's rows of
+    `groups.jsonl`, with `host_mono_ns` for the time.
+  - A short episode is something that passed through the camera's view.
+    Nothing to fix; keep people and loose objects out for the next run.
+  - A blob in the same place through the whole recording is a reflection.
+    It would have shown in step 4; remove or tape it, relearn that
+    camera's mask if needed (§6), and record again.
+- **A flash listed under a host receive gap.** That trial's Q2 latency
+  contains a stall on the host, not the cameras' delay. Its Q1 result is
+  unaffected. Quote the Q2 maximum with and without it.
+- **`lit frames` 6–7 or 4–5.** The firmware's `FLASH_MS` is not 200, or the
+  frame rate is not 30 fps. Check both before trusting the run.
